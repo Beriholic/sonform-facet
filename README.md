@@ -44,6 +44,14 @@ macOS 11 及以上（Apple 芯片与 Intel 通用）运行 `.pkg` 安装包，�
 - **界面语言（Language）**：默认使用中文界面（DAW 自动化参数名称同步提供中文显示），可在 **设置 → 语言** 中随时实时切换 **中文** 与 **English**，并随工程状态保存。
 - **拾音器与音色**：在 **Playing controls** 可调 3 档拾音器混合（琴桥至琴颈）、掌根闷音与手位。
 
+### 录制与吉他 Tab 导出
+
+PLAYER 页底部新增 **录制** 与 **导出 Tab** 两个按钮：
+
+- **录制**：点击开始捕捉宿主送来的 MIDI 演奏，按钮上实时显示已录事件数，再点一次停止。录制记录的是引擎真实选中的弦与品（含变调夹位置、击勾弦与滑弦的连奏模式、奏法），屏幕键盘试听不计入。
+- **导出 Tab**：把这次录制写成纯文本吉他谱（`.txt`，默认保存到 `~/Documents`，位置可自选）。每行一小节、1/16 网格，六条弦按高音在上排列；左手技法按实际演奏标注 `h` 击弦、`p` 勾弦、`/` 上滑、`\` 下滑、`~` 延音，谱头记录导出时间、速度、起始小节、变调夹与调弦。
+- 录制跟随宿主 tempo 与播放头对齐；宿主不提供播放位置时（例如独立运行、未开始播放）自动退化为相对时间，谱头会注明。
+
 ### 自定义键位（Keyswitch Map）
 
 向下滚动 **SETTINGS** 页至 **KEYSWITCH MAP** 与 **STRUM MODE KEYSWITCHES**，点击任意动作右侧的音名即可改键，或选择 **Unassigned** 留空：
@@ -145,6 +153,14 @@ The UI is organized into **PLAYER** and **SETTINGS**, with a gear button on the 
 - **Physical Capo**: Off and hidden by default. Enable **Capo** in the top bar or **SETTINGS → 6-STRING TUNING** to clamp frets 1–12 and drag directly on the neck. Open pitches, pull-offs, slides, strumming, MPE, and keyboard range all follow the capo.
 - **Guitar Orientation**: The **PLAYER** view defaults to **Headstock Left**, and can be switched between **Headstock Left** and **Headstock Right** under **SETTINGS → GUITAR VIEW** (saved with your project).
 - **UI Language**: Defaults to Chinese (with Chinese DAW automation parameter names) and can be switched live between **中文** and **English** under **SETTINGS → LANGUAGE** (saved with your project).
+
+### Recording & Tab Export
+
+Two buttons below the Player view turn a performance into tablature:
+
+- **Record** captures the MIDI your host sends (screen-keyboard auditions are not recorded) and shows the running event count on the button. Each event stores the string and fret the engine actually chose, along with capo position, articulation, and legato mode.
+- **Export Tab** writes the take to a plain-text tablature file (`.txt`, suggested under `~/Documents`). One bar per line on a 1/16 grid, strings high to low, with `h` hammer-on, `p` pull-off, `/` slide up, `\` slide down, and `~` sustain marks; the header records date, tempo, first bar, capo, and tuning.
+- Recording follows the host tempo and playhead; when the host provides no transport position (standalone, stopped transport) the export falls back to relative timing and says so in the header.
 
 ### MIDI Guitar & MPE
 

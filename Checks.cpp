@@ -1,4 +1,5 @@
 #include "FacetEngine.h"
+#include "FacetTab.h"
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -840,6 +841,66 @@ static void checkGuitarModelState()
 }
 #endif
 
+static void checkRecorderAndTab()
+{
+    FacetRecorder recorder;
+    recorder.setArmed(true);
+    recorder.prepareBlock(0.0, 120.0, true, 0.0);
+    recorder.noteOn(0.0, 1, 64, 0.9f, 5, 0, 64, 0, 0, 0, 0.0);
+    recorder.noteOn(0.125, 1, 67, 0.9f, 5, 3, 64, 0, 1, 0, 0.125);
+    recorder.noteOff(0.5, 1, 67, 0.5);
+    recorder.noteOff(1.0, 1, 64, 1.0);
+
+    const auto take = recorder.copy();
+    require(take.events.size() == 4, "recorder should publish one event per captured message");
+    require(take.events[0].kind == 0 && take.events[0].string == 5 && take.events[0].fret == 0,
+            "recorder should keep the string and fret the engine chose");
+    require(take.bpm == 120.0, "recorder should follow the host tempo");
+    require(take.events[1].beat == 0.25, "recorded beats should follow the host transport position");
+
+    const auto notes = facet_tab::notesFromEvents(take.events);
+    require(notes.size() == 2, "each note-on needs a matching note");
+    require(notes[0].startBeat == 0.0 && notes[0].endBeat == 2.0, "the first note should end where its note-off landed");
+    require(notes[1].legato == 1, "the second note should keep its legato mode");
+
+    facet_tab::Input input;
+    input.notes = notes;
+    input.capturedAt = "2026-12-13 19:00";
+    const auto tab = facet_tab::buildTab(input);
+    require(tab.ok, "a two note take should produce a tab");
+    require(tab.text.find("# tuning (low to high): F2 A2 C3 G3 C4 E4") != std::string::npos,
+            "the tab should print the tuning it captured");
+    require(tab.text.find("0h--") != std::string::npos, "a legato fret change should be marked as a hammer-on");
+    require(tab.text.find("starts at bar 1") != std::string::npos, "musical time should be aligned to the first bar");
+    require(tab.text.find("\nE4 |") != std::string::npos && tab.text.find("\nF2 |") != std::string::npos,
+            "the tab should render one row per string");
+
+    facet_tab::Input empty;
+    const auto noTake = facet_tab::buildTab(empty);
+    require(!noTake.ok && !noTake.error.empty(), "an empty take should be rejected with a message");
+
+    // Without a transport position the tab falls back to relative timing.
+    FacetRecorder freeTime;
+    freeTime.setArmed(true);
+    freeTime.prepareBlock(0.0, 120.0, false, 0.0);
+    freeTime.noteOn(0.0, 1, 40, 0.8f, 0, 4, 36, 0, 0, 0, 0.0);
+    freeTime.noteOff(0.5, 1, 40, 0.5);
+    const auto freeTake = freeTime.copy();
+    const auto freeNotes = facet_tab::notesFromEvents(freeTake.events);
+    require(freeNotes.size() == 1 && freeNotes[0].startBeat < 0.0, "a free running take has no host beats");
+    facet_tab::Input freeInput;
+    freeInput.notes = freeNotes;
+    const auto freeTab = facet_tab::buildTab(freeInput);
+    require(freeTab.ok && freeTab.text.find("relative timing") != std::string::npos,
+            "a take without transport should still export using relative timing");
+
+    // Disarming stops capture but keeps the take on screen.
+    recorder.setArmed(false);
+    recorder.prepareBlock(2.0, 120.0, true, 4.0);
+    recorder.noteOn(2.0, 1, 60, 0.9f, 2, 1, 59, 0, 0, 0, 0.0);
+    require(recorder.copy().events.size() == 4, "disarming should stop capturing new events");
+}
+
 int main()
 {
     try
@@ -860,6 +921,7 @@ int main()
         checkSustainPedal();
         checkOverlappingNotesAndDecayedSlide();
         checkTappingPullOffs();
+        checkRecorderAndTab();
     }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

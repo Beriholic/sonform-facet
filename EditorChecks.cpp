@@ -1,8 +1,13 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "FacetEditor.h"
 #include "FacetMpe.h"
+#include <atomic>
 #include <iostream>
 #include <chrono>
+
+#if JUCE_MAC
+ #include <CoreFoundation/CFRunLoop.h>
+#endif
 
 template<class T>
 static T* findControl(juce::Component& parent, const juce::String& name)
@@ -211,6 +216,7 @@ static bool checkSameSampleRelease()
 }
 
 juce::MidiKeyboardState& facetKeyboardStateForChecks(juce::AudioProcessor&);
+FacetRecorder& facetRecorderForChecks(juce::AudioProcessor&);
 
 static bool checkZeroSampleKeyboardRelease()
 {
@@ -840,6 +846,32 @@ int main(int argc, char** argv)
     }
     auto* settings = menu->findParentComponentOfClass<guitar_ui::SettingsSubpage>();
     if (!settings) return 1;
+    auto* record = findControl<juce::TextButton>(*editor, juce::String::fromUTF8("录制"));
+    auto* exportTab = findControl<juce::TextButton>(*editor, juce::String::fromUTF8("导出 Tab"));
+    if (!record || !exportTab || !record->isVisible() || !exportTab->isVisible()
+        || record->getBounds().isEmpty() || exportTab->getBounds().isEmpty() || exportTab->isEnabled())
+    {
+        std::cerr << "record controls missing\n";
+        return 1;
+    }
+    record->setToggleState(true, juce::sendNotificationSync);
+    record->onClick();
+    if (!facetRecorderForChecks(*processor).isArmed()) { std::cerr << "record button did not arm the recorder\n"; return 1; }
+    {
+        juce::AudioBuffer<float> captured(2, 256);
+        juce::MidiBuffer played;
+        played.addEvent(juce::MidiMessage::noteOn(1, 45, 0.8f), 0);
+        played.addEvent(juce::MidiMessage::noteOff(1, 45), 128);
+        processor->processBlock(captured, played);
+    }
+    const auto recordedTake = facetRecorderForChecks(*processor).copy();
+    if (recordedTake.events.size() != 2 || recordedTake.events[0].kind != 0
+        || recordedTake.events[0].string < 0 || recordedTake.events[0].fret < 0
+        || recordedTake.events[1].kind != 1) { std::cerr << "captured take is wrong (size " << recordedTake.events.size() << ")\n"; return 1; }
+    record->setToggleState(false, juce::sendNotificationSync);
+    record->onClick();
+    if (facetRecorderForChecks(*processor).isArmed()) return 1;
+
     auto* panic = findControl<juce::TextButton>(*editor, juce::String::fromUTF8("一键消音"));
     auto* playerView = panic ? panic->getParentComponent() : nullptr;
     auto* gear = dynamic_cast<juce::TextButton*>(editor->findChildWithID("playerControlsButton"));
@@ -943,6 +975,7 @@ int main(int argc, char** argv)
     menu->setSelectedId(7, juce::sendNotificationAsync);
     settings->syncState(FretboardSnapshot{}, 0, 0);
     int result = 1;
+    std::atomic<bool> asyncFinished { false };
     juce::MessageManager::callAsync([&]
     {
         if (menu->getSelectedId() == 7)
@@ -961,9 +994,21 @@ int main(int argc, char** argv)
             settings->syncState(FretboardSnapshot{}, 0, 0);
             result = locked && unlocked && !menu->isEnabled() && mode->getButtonText() == juce::String::fromUTF8("MIDI 吉他: 开启") ? 0 : 1;
         }
+       #if ! JUCE_MAC
         juce::MessageManager::getInstance()->stopDispatchLoop();
+       #endif
+        asyncFinished = true;
     });
+   #if JUCE_MAC
+    // Console test binaries are not bundled applications, so [NSApp run] - and therefore
+    // MessageManager::runDispatchLoop() - returns immediately on macOS. Pump the main run
+    // loop directly, which services JUCE's message queue source, until the callback lands.
+    const auto asyncDeadline = juce::Time::getMillisecondCounterHiRes() + 10000.0;
+    while (! asyncFinished.load() && juce::Time::getMillisecondCounterHiRes() < asyncDeadline)
+        CFRunLoopRunInMode (kCFRunLoopDefaultMode, 0.01, false);
+   #else
     juce::MessageManager::getInstance()->runDispatchLoop();
+   #endif
     // Overlapping hold keyswitches (e.g. MIDI 13 On -> On -> Off) must keep slide hold until final Off.
     {
         std::unique_ptr<juce::AudioProcessor> p(createPluginFilter());

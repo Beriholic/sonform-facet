@@ -4,6 +4,7 @@
 #include "FacetEditor.h"
 #include "FacetL10n.h"
 #include "FacetMpe.h"
+#include "FacetRecorder.h"
 #include <algorithm>
 #include <cstring>
 #include <iterator>
@@ -11,6 +12,7 @@
 class FacetProcessor final : public juce::AudioProcessor, private juce::AsyncUpdater
 {
     FacetEngine guitar;
+    FacetRecorder recorder;
     static juce::AudioProcessorValueTreeState::ParameterLayout parameters()
     {
         using namespace guitar_ui::l10n;
@@ -196,6 +198,7 @@ class FacetProcessor final : public juce::AudioProcessor, private juce::AsyncUpd
     juce::CriticalSection stateRecallLock;
 
     double sampleRateHz = 48000.0;
+    double runSeconds = 0.0; // free-running plug-in clock used by the tab take
     double toneState = 0.0;
     double toneAlpha = 0;
     float lastTone = -1;
@@ -464,6 +467,22 @@ public:
         const auto ccGeneration = stateGeneration.load(std::memory_order_acquire);
         syncTuningsAndHandPos();
 
+        double blockBpm = recorder.bpm();
+        double blockPpq = 0.0;
+        bool beatKnown = false;
+        if (auto* playHead = getPlayHead())
+            if (const auto position = playHead->getPosition())
+            {
+                if (const auto tempo = position->getBpm())
+                    blockBpm = *tempo;
+                if (const auto ppq = position->getPpqPosition())
+                {
+                    blockPpq = *ppq;
+                    beatKnown = true;
+                }
+            }
+        recorder.prepareBlock(runSeconds, blockBpm, beatKnown, blockPpq);
+
         const float pickupVal = pickup->load();
         float muteVal = mute->load();
         float volVal = volume->load();
@@ -585,7 +604,20 @@ public:
                     guitar.off(1, note, msg.getFloatVelocity(), false);
             }
         };
-        auto dispatch = [&](const juce::MidiMessage& msg)
+        auto recordOn = [&](int sampleOffset, int channel, int note, float velocity, int string)
+        {
+            const double offsetSeconds = static_cast<double>(sampleOffset) / sampleRateHz;
+            const int open = guitar.stringOpenMidi(string);
+            recorder.noteOn(runSeconds + offsetSeconds, channel, note, velocity, string, note - open, open,
+                            guitar.activeArticulation(), guitar.activeLegatoMode(), guitar.currentCapo(),
+                            offsetSeconds);
+        };
+        auto recordOff = [&](int sampleOffset, int channel, int note)
+        {
+            const double offsetSeconds = static_cast<double>(sampleOffset) / sampleRateHz;
+            recorder.noteOff(runSeconds + offsetSeconds, channel, note, offsetSeconds);
+        };
+        auto dispatch = [&](const juce::MidiMessage& msg, int sampleOffset)
         {
             const int ch = msg.getChannel();
             if (msg.isAllSoundOff() || msg.isAllNotesOff())
@@ -614,9 +646,14 @@ public:
                             if (string >= 0)
                                 keyboardState.processNextMidiEvent(msg);
                             publishPlayedNote(string, note);
+                            if (string >= 0)
+                                recordOn(sampleOffset, ch, note, msg.getFloatVelocity(), string);
                         }
                         else
+                        {
                             mpe.noteOff(guitar, msg);
+                            recordOff(sampleOffset, ch, note);
+                        }
                     }
                     return;
                 }
@@ -679,10 +716,13 @@ public:
             {
                 const int s = guitar.inputNote(ch, msg.getNoteNumber(), msg.getFloatVelocity(), guitarMode, lowStringFirst, false);
                 publishPlayedNote(s, msg.getNoteNumber());
+                if (s >= 0)
+                    recordOn(sampleOffset, ch, msg.getNoteNumber(), msg.getFloatVelocity(), s);
             }
             else if (msg.isNoteOff())
             {
                 guitar.off(ch, msg.getNoteNumber(), msg.getFloatVelocity(), false);
+                recordOff(sampleOffset, ch, msg.getNoteNumber());
             }
             else if (msg.isPitchWheel()) guitar.pitchWheel(ch, msg.getPitchWheelValue());
         };
@@ -705,7 +745,7 @@ public:
             if (std::next(batchBegin) == event)
             {
                 const auto meta = *batchBegin;
-                if (meta.numBytes <= 3) dispatch(meta.getMessage());
+                if (meta.numBytes <= 3) dispatch(meta.getMessage(), position);
                 continue;
             }
 
@@ -731,7 +771,7 @@ public:
                     }
                     else if (msg.isNoteOff() && validMidi)
                         eventTier = lastOnTier[ch - 1][note];
-                    if (eventTier == tier) dispatch(msg);
+                    if (eventTier == tier) dispatch(msg, position);
                 }
             }
         }
@@ -741,8 +781,10 @@ public:
         if (ccTriggered) triggerAsyncUpdate();
         publishFretboardTelemetry(peak);
         midi.clear();
+        runSeconds += static_cast<double>(audio.getNumSamples()) / sampleRateHz;
     }
     bool hasEditor() const override { return true; }
+    FacetRecorder& recorderForChecks() noexcept { return recorder; }
     juce::AudioProcessorEditor* createEditor() override
     {
         return new guitar_ui::FacetEditor(
@@ -757,7 +799,14 @@ public:
                     pushUiEvent({UiEvent::Kind::keyswitch, ks, 0, vel});
             },
             [this] { keyboardState.allNotesOff(0); pushUiEvent({UiEvent::Kind::panic, 0, 0, 0.f}); },
-            &keyswitchMap);
+            &keyswitchMap, recorder,
+            [this]
+            {
+                facet_tab::Context context;
+                for (int s = 0; s < 6; ++s) context.tuning[static_cast<size_t>(s)] = guitar.stringOpenMidi(s);
+                context.capo = guitar.currentCapo();
+                return context;
+            });
     }
     void getStateInformation(juce::MemoryBlock& data) override
     {
@@ -796,6 +845,10 @@ public:
             }
     }
 };
+FacetRecorder& facetRecorderForChecks(juce::AudioProcessor& processor)
+{
+    return static_cast<FacetProcessor&>(processor).recorderForChecks();
+}
 juce::MidiKeyboardState& facetKeyboardStateForChecks(juce::AudioProcessor& processor)
 {
     return static_cast<FacetProcessor&>(processor).keyboardState;
