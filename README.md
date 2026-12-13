@@ -2,12 +2,12 @@
 
 **中文** · [English](#english)
 
-SONFORM Facet 是 **WTdusk** 开发的六弦物理建模电吉他音源，提供 Windows x64 VST3 与独立程序。它基于阻尼模态合成实时计算弦振动，无需加载采样，输出干净的 DI 信号，可在宿主中自由接入音箱和箱体模拟。
+SONFORM Facet 是 **WTdusk** 开发的六弦物理建模电吉他音源，提供 Windows x64 与 macOS（Universal）的 VST3 / Audio Unit 插件与独立程序。它基于阻尼模态合成实时计算弦振动，无需加载采样，输出干净的 DI 信号，可在宿主中自由接入音箱和箱体模拟。
 
 默认调弦从六弦到一弦为 **F1–A1–C2–G2–C3–E3（FACGCE）**，每根弦支持空弦至 24 品。
 音名采用 Kontakt 的八度标法（中央 C 为 C3，MIDI 60）。
 
-[下载 0.4.6 Windows x64 安装包](https://github.com/WTdusk/sonform-facet/releases/download/v0.4.6/SONFORM-Facet-0.4.6-Windows-x64-Setup.exe) · [发布页](https://github.com/WTdusk/sonform-facet/releases/tag/v0.4.6) · [版本说明](RELEASE.md) · [源码许可](LICENSE.md)
+[下载 0.4.6 Windows x64 安装包](https://github.com/WTdusk/sonform-facet/releases/download/v0.4.6/SONFORM-Facet-0.4.6-Windows-x64-Setup.exe) · [下载 macOS 安装包](https://github.com/WTdusk/sonform-facet/releases/latest) · [发布页](https://github.com/WTdusk/sonform-facet/releases/tag/v0.4.6) · [版本说明](RELEASE.md) · [源码许可](LICENSE.md)
 
 ## 安装与上手
 
@@ -15,6 +15,15 @@ SONFORM Facet 是 **WTdusk** 开发的六弦物理建模电吉他音源，提供
 
 - **VST3**：安装后在宿主中重新扫描插件，在乐器轨道加载 **SONFORM: Facet**。
 - **独立版**：启动 `SONFORM Facet.exe`，在 Settings 中选择音频设备和 MIDI 输入，也可直接用界面指板或屏幕键盘试听。
+
+macOS 11 及以上（Apple 芯片与 Intel 通用）运行 `.pkg` 安装包，会为所有用户安装：
+
+- `/Applications/SONFORM Facet.app`：独立版。
+- `/Library/Audio/Plug-Ins/VST3/SONFORM Facet.vst3`：VST3，供 Cubase、Studio One、Reaper 等使用。
+- `/Library/Audio/Plug-Ins/Components/SONFORM Facet.component`：Audio Unit，供 Logic Pro、GarageBand、MainStage 等使用。
+- `/Library/Application Support/WTdusk/SONFORM Facet/`：`LICENSE.md` 与源码包 `Source.tar.gz`。
+
+未签名的本地构建首次打开时，系统可能提示无法验证开发者；在 Finder 中按住 Control 点击应用选择「打开」，或在「系统设置 › 隐私与安全性」中允许运行即可。安装前请先退出宿主，装好后重新扫描一次插件。
 
 ## 界面与演奏
 
@@ -68,7 +77,7 @@ SONFORM Facet 是 **WTdusk** 开发的六弦物理建模电吉他音源，提供
 
 ## 从源码构建
 
-在 Windows x64 上准备 CMake 3.22+ 与 Visual Studio（「使用 C++ 的桌面开发」工作负载）。在仓库根目录下从开发者终端运行：
+需要 CMake 3.22+，以及对应平台的编译器：Windows 上是 Visual Studio（「使用 C++ 的桌面开发」工作负载），macOS 上是 Xcode 命令行工具。在仓库根目录下运行：
 
 ```powershell
 cmake -S . -B build -A x64
@@ -81,6 +90,18 @@ ctest --test-dir build -C Release --output-on-failure
 - 仅构建和运行 DSP 测试时，配置命令加 `-DFACET_PLUGIN=OFF`。
 - 使用 Inno Setup 6.4+ 在对应 `v<版本号>` 标签的干净源码检出中运行 `build-installer.ps1`，可生成安装程序与 `.sha256` 校验文件。
 
+在 macOS 上改用下面的命令，插件格式会额外包含 Audio Unit（`Facet_AU`）：
+
+```bash
+# 本机架构；加 -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" 生成通用二进制
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+./build-installer-macos.sh            # 生成 dist/SONFORM-Facet-<版本>-macOS-<架构>.pkg
+```
+
+产物在 `build/Facet_artefacts/Release/` 下的 `VST3`、`AU`、`Standalone` 三个目录。`build-installer-macos.sh` 也可以用 `--build-dir`、`--output-dir`、`--sign-identity`、`--installer-identity` 和 `--notarize` 指定路径与签名方式；签名与公证需要对应的环境变量，详见脚本头部注释。`.github/workflows/build-macos.yml` 会在 `macos-14` 上构建 Universal 包、跑测试、上传产物，并在推送 `v*` 标签时自动附加到 Release。
+
 ## 许可
 
 SONFORM Facet 由 **WTdusk** 开发，项目源码采用 [GNU AGPL-3.0-only](LICENSE.md)。随附的 [JUCE 9.0.2](JUCE-9.0.2/LICENSE.md) 使用其 AGPLv3 许可选项，第三方代码保留各自的许可声明。
@@ -89,18 +110,27 @@ SONFORM Facet 由 **WTdusk** 开发，项目源码采用 [GNU AGPL-3.0-only](LIC
 
 ## English
 
-SONFORM Facet is a physically modeled six-string electric guitar instrument by **WTdusk**, available as Windows x64 VST3 and Standalone. It synthesizes string vibration in real time with damped modal synthesis—no sample libraries required—and outputs a clean DI signal ready for your amp and cabinet chain.
+SONFORM Facet is a physically modeled six-string electric guitar instrument by **WTdusk**, available as Windows x64 and macOS (Universal) VST3 / Audio Unit plug-ins and Standalone. It synthesizes string vibration in real time with damped modal synthesis—no sample libraries required—and outputs a clean DI signal ready for your amp and cabinet chain.
 
 Default tuning is **F1–A1–C2–G2–C3–E3 (FACGCE)** from low to high, with open through 24 frets per string.
 Note names follow the Kontakt octave convention (middle C is C3, MIDI 60).
 
-[Download 0.4.6 Windows x64 Installer](https://github.com/WTdusk/sonform-facet/releases/download/v0.4.6/SONFORM-Facet-0.4.6-Windows-x64-Setup.exe) · [Release Page](https://github.com/WTdusk/sonform-facet/releases/tag/v0.4.6) · [Release Notes](RELEASE.md#english)
+[Download 0.4.6 Windows x64 Installer](https://github.com/WTdusk/sonform-facet/releases/download/v0.4.6/SONFORM-Facet-0.4.6-Windows-x64-Setup.exe) · [Download macOS Installer](https://github.com/WTdusk/sonform-facet/releases/latest) · [Release Page](https://github.com/WTdusk/sonform-facet/releases/tag/v0.4.6) · [Release Notes](RELEASE.md#english)
 
 ### Install and play
 
 - **Installer**: Run the Windows x64 setup wizard, choose **VST3**, **Standalone**, or both, and set the destination folder for each component.
 - **VST3**: Rescan plug-ins in your DAW and load **SONFORM: Facet** on an instrument track.
 - **Standalone**: Launch `SONFORM Facet.exe`, select your audio device and MIDI input in Settings, or play directly on the fretboard and on-screen keyboard.
+
+On macOS 11 or later (Apple Silicon and Intel, one universal package) the `.pkg` installs system-wide:
+
+- `/Applications/SONFORM Facet.app` — the standalone instrument.
+- `/Library/Audio/Plug-Ins/VST3/SONFORM Facet.vst3` — VST3 for Cubase, Studio One, Reaper, and others.
+- `/Library/Audio/Plug-Ins/Components/SONFORM Facet.component` — Audio Unit for Logic Pro, GarageBand, and MainStage.
+- `/Library/Application Support/WTdusk/SONFORM Facet/` — `LICENSE.md` and the `Source.tar.gz` archive.
+
+An unsigned local build may trigger a "cannot be verified" warning on first launch; Control-click the app in Finder and choose **Open**, or allow it under System Settings › Privacy & Security. Quit your DAW before installing, then rescan plug-ins.
 
 ### Interface & Performance
 
@@ -123,6 +153,17 @@ The UI is organized into **PLAYER** and **SETTINGS**, with a gear button on the 
 
 ### Build & License
 
-Run the CMake commands above at the repository root with CMake 3.22+ and Visual Studio (Desktop development with C++). Pass `-DFACET_PLUGIN=OFF` to build and run DSP checks only.
+Run the CMake commands above at the repository root with CMake 3.22+ and either Visual Studio (Desktop development with C++) or the Xcode command line tools on macOS. Pass `-DFACET_PLUGIN=OFF` to build and run DSP checks only.
+
+On macOS the AU format is built as well (`Facet_AU`), and a universal package can be produced with:
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+./build-installer-macos.sh   # dist/SONFORM-Facet-<version>-macOS-Universal.pkg
+```
+
+The script signs ad hoc by default; pass `--sign-identity` / `--installer-identity` and `--notarize` (plus `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD`) for a Developer ID-signed, notarized package. `.github/workflows/build-macos.yml` builds the universal package on `macos-14`, runs the tests, and attaches the package to the release when a `v*` tag is pushed.
 
 SONFORM Facet is distributed under [GNU AGPL-3.0-only](LICENSE.md). [JUCE 9.0.2](JUCE-9.0.2/LICENSE.md) is used under its AGPLv3 option, and bundled third-party code retains its respective license notices.

@@ -2,6 +2,18 @@ cmake_minimum_required(VERSION 3.22)
 project(Facet VERSION 0.4.6 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 
+# macOS: default to a deployment target that still supports Intel Macs. Pass
+# -DCMAKE_OSX_DEPLOYMENT_TARGET / -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" for a universal build.
+if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS deployment target")
+endif()
+
+# macOS DAWs (Logic, GarageBand, MainStage) only host Audio Units, so build the AU alongside VST3.
+set(FACET_FORMATS VST3 Standalone)
+if(APPLE)
+    list(APPEND FACET_FORMATS AU)
+endif()
+
 add_library(FacetDSP INTERFACE)
 target_include_directories(FacetDSP INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}")
 if(MSVC)
@@ -13,13 +25,14 @@ add_executable(FacetDSPChecks Checks.cpp)
 target_link_libraries(FacetDSPChecks PRIVATE FacetDSP)
 add_test(NAME facet_dsp COMMAND FacetDSPChecks)
 
-option(FACET_PLUGIN "Build the VST3 and Standalone instruments" ON)
+option(FACET_PLUGIN "Build the VST3/AU plug-ins and the standalone instrument" ON)
 if(FACET_PLUGIN)
     add_subdirectory("JUCE-9.0.2" juce EXCLUDE_FROM_ALL)
     juce_add_plugin(Facet COMPANY_NAME "WTdusk"
         BUNDLE_ID com.sonform.facet PLUGIN_MANUFACTURER_CODE Hpmd PLUGIN_CODE Tfac
-        PRODUCT_NAME "SONFORM Facet" PLUGIN_NAME "SONFORM: Facet" FORMATS VST3 Standalone
-        IS_SYNTH TRUE NEEDS_MIDI_INPUT TRUE COPY_PLUGIN_AFTER_BUILD FALSE)
+        PRODUCT_NAME "SONFORM Facet" PLUGIN_NAME "SONFORM: Facet" FORMATS ${FACET_FORMATS}
+        IS_SYNTH TRUE NEEDS_MIDI_INPUT TRUE COPY_PLUGIN_AFTER_BUILD FALSE
+        HARDENED_RUNTIME_ENABLED TRUE)
     target_sources(Facet PRIVATE Plugin.cpp FacetEditor.h FacetL10n.h FretboardState.h FacetMpe.h FacetKeyswitchMap.h)
     # Keep the existing standalone device and instrument settings file.
     target_compile_definitions(Facet_Standalone PRIVATE JUCE_STANDALONE_SETTINGS_NAME="SONFORM Telecaster FACGCE")
