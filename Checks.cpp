@@ -1,5 +1,6 @@
 #include "FacetEngine.h"
 #include "FacetTab.h"
+#include "FacetPdf.h"
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -899,6 +900,18 @@ static void checkRecorderAndTab()
     recorder.prepareBlock(2.0, 120.0, true, 4.0);
     recorder.noteOn(2.0, 1, 60, 0.9f, 2, 1, 59, 0, 0, 0, 0.0);
     require(recorder.copy().events.size() == 4, "disarming should stop capturing new events");
+
+    // The printed score is a real PDF, not ASCII art.
+    const auto layout = facet_tab::layoutTab(input);
+    const auto pdf = facet_pdf::render(layout);
+    require(!pdf.empty(), "a recorded take should render a PDF");
+    require(pdf.rfind("%PDF-1.4", 0) == 0, "the export should start with a PDF header");
+    require(pdf.find("%%EOF") != std::string::npos, "the export should end with a PDF trailer");
+    require(pdf.find("/Type /Page") != std::string::npos, "the PDF should contain at least one page");
+    require(pdf.find("/BaseFont /Helvetica") != std::string::npos, "the PDF should embed standard Helvetica");
+    require(pdf.find("Tuning F2  A2  C3  G3  C4  E4") != std::string::npos, "the PDF should print the tuning");
+    require(pdf.find("(3) Tj") != std::string::npos, "the PDF should draw the fretted note as text");
+    require(facet_pdf::render(facet_tab::Layout{}).empty(), "an empty layout should not produce a PDF");
 }
 
 int main()

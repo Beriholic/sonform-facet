@@ -1,12 +1,13 @@
 #pragma once
 
-// Turns captured notes into printable guitar tablature. Everything here is
-// plain C++ (no JUCE) so the DSP checks can exercise it; the editor only has to
-// hand over a snapshot and write the returned text to disk.
+// Turns captured notes into guitar tablature. Everything here is plain C++
+// (no JUCE) so the DSP checks can exercise it; the editor only has to hand over
+// a snapshot and write the rendered output to disk.
 //
 // Each captured note already knows the string and fret the engine played, so
 // the tab reflects what was heard - hand position, capo and string intent
-// included. This module only lays those positions out on a rhythmic grid.
+// included. This module only lays those positions out on a rhythmic grid; the
+// ASCII renderer lives here and the printable one is FacetPdf.h.
 
 #include "FacetRecorder.h"
 
@@ -54,11 +55,31 @@ struct Input
     std::string capturedAt;
 };
 
-struct Result
+// One rhythmic slot on one string. `marker` belongs to a legato move that starts
+// here (h hammer-on, p pull-off, / and \ for slides), `sustained` marks a slot
+// where the previous attack is still ringing.
+struct LayoutCell
+{
+    int fret = -1;
+    char marker = 0;
+    bool sustained = false;
+};
+
+struct Layout
 {
     bool ok = false;
-    std::string text;
     std::string error;
+    std::vector<std::array<LayoutCell, 6>> columns; // column -> string 0 (low) .. 5 (high)
+    std::array<int, 6> tuning{{41, 45, 48, 55, 60, 64}};
+    int capo = 0;
+    double bpm = 120.0;
+    bool musical = true;
+    int firstBar = 1;
+    int columnsPerBar = 16;
+    int bars = 1;
+    std::size_t noteCount = 0;
+    std::string title;
+    std::string capturedAt;
 };
 
 inline std::string pitchName(int midi)
@@ -138,41 +159,11 @@ inline std::vector<Note> notesFromEvents(const std::vector<FacetRecordEvent>& ev
     return notes;
 }
 
-namespace detail
+// Places the notes on a 1/16 grid. Shared by both renderers so the ASCII dump
+// and the printed PDF always show the same performance.
+inline Layout layoutTab(const Input& input)
 {
-inline constexpr int cellWidth = 4; // fits "24h-"
-
-inline std::string padCell(const std::string& content)
-{
-    std::string cell = content;
-    if (static_cast<int>(cell.size()) >= cellWidth) return cell.substr(0, static_cast<size_t>(cellWidth));
-    cell.append(static_cast<size_t>(cellWidth) - cell.size(), '-');
-    return cell;
-}
-
-inline std::string attackCell(int fret, char marker)
-{
-    std::string text = std::to_string(fret);
-    if (marker != 0) text.push_back(marker);
-    return padCell(text);
-}
-
-inline void appendMarker(std::string& cell, char marker)
-{
-    std::string text;
-    for (const char c : cell)
-        if (c >= '0' && c <= '9') text.push_back(c);
-    text.push_back(marker);
-    cell = padCell(text);
-}
-
-inline std::string sustainCell() { return padCell("~"); }
-inline std::string emptyCell() { return std::string(static_cast<size_t>(cellWidth), '-'); }
-} // namespace detail
-
-inline Result buildTab(const Input& input)
-{
-    Result result;
+    Layout layout;
 
     std::vector<Note> notes;
     notes.reserve(input.notes.size());
@@ -182,8 +173,8 @@ inline Result buildTab(const Input& input)
 
     if (notes.empty())
     {
-        result.error = "No playable notes were recorded.";
-        return result;
+        layout.error = "No playable notes were recorded.";
+        return layout;
     }
 
     const double bpm = (input.bpm > 1.0 && input.bpm < 1000.0) ? input.bpm : 120.0;
@@ -219,25 +210,18 @@ inline Result buildTab(const Input& input)
         int endColumn = 1;
         int stringIndex = 0;
         int fret = 0;
-        char marker = 0;
     };
 
     std::vector<Placed> placed;
     placed.reserve(notes.size());
     std::array<int, 6> lastOnString{{-1, -1, -1, -1, -1, -1}};
-    std::vector<std::array<std::string, 6>> cells;
-    std::vector<std::array<int, 6>> attacks;
 
-    auto ensureColumn = [&cells, &attacks](int column)
+    auto ensureColumn = [&layout](int column)
     {
-        while (static_cast<int>(cells.size()) <= column)
+        while (static_cast<int>(layout.columns.size()) <= column)
         {
-            std::array<std::string, 6> cellRow;
-            std::array<int, 6> attackRow;
-            for (auto& cell : cellRow) cell = detail::emptyCell();
-            for (auto& attack : attackRow) attack = -1;
-            cells.push_back(cellRow);
-            attacks.push_back(attackRow);
+            std::array<LayoutCell, 6> cells;
+            layout.columns.push_back(cells);
         }
     };
 
@@ -253,16 +237,16 @@ inline Result buildTab(const Input& input)
         for (int guard = 0; guard < 8; ++guard)
         {
             ensureColumn(column);
-            if (attacks[static_cast<size_t>(column)][static_cast<size_t>(stringIndex)] < 0) break;
+            if (layout.columns[static_cast<size_t>(column)][static_cast<size_t>(stringIndex)].fret < 0) break;
             ++column;
             ++endColumn;
         }
 
-        int entry_marker_column = 0;
         // Legato: the engine changed fret on a string that was still ringing, so
         // the previous note ends here and carries the technique marker.
         char marker = 0;
-        int previous = lastOnString[static_cast<size_t>(stringIndex)];
+        int markerColumn = -1;
+        const int previous = lastOnString[static_cast<size_t>(stringIndex)];
         if (previous >= 0 && note.legato != 0)
         {
             Placed& prev = placed[static_cast<size_t>(previous)];
@@ -270,13 +254,14 @@ inline Result buildTab(const Input& input)
             {
                 for (int c = column; c < prev.endColumn; ++c)
                 {
-                    auto& cell = cells[static_cast<size_t>(c)][static_cast<size_t>(stringIndex)];
-                    if (cell == detail::sustainCell()) cell = detail::emptyCell();
+                    if (c >= static_cast<int>(layout.columns.size())) break;
+                    auto& cell = layout.columns[static_cast<size_t>(c)][static_cast<size_t>(stringIndex)];
+                    if (cell.sustained) cell.sustained = false;
                 }
                 prev.endColumn = column;
                 if (note.legato >= 2) marker = note.fret > prev.fret ? '/' : '\\';
                 else marker = note.fret > prev.fret ? 'h' : 'p';
-                entry_marker_column = prev.column;
+                markerColumn = prev.column;
             }
         }
 
@@ -288,70 +273,117 @@ inline Result buildTab(const Input& input)
         entry.endColumn = std::max(column + 1, endColumn);
         entry.stringIndex = stringIndex;
         entry.fret = note.fret;
-        entry.marker = marker;
         placed.push_back(entry);
         lastOnString[static_cast<size_t>(stringIndex)] = static_cast<int>(placed.size()) - 1;
 
-        cells[static_cast<size_t>(column)][static_cast<size_t>(stringIndex)] = detail::attackCell(note.fret, 0);
-        attacks[static_cast<size_t>(column)][static_cast<size_t>(stringIndex)] = static_cast<int>(placed.size()) - 1;
-
-        if (marker != 0)
-            detail::appendMarker(cells[static_cast<size_t>(entry_marker_column)][static_cast<size_t>(stringIndex)], marker);
+        layout.columns[static_cast<size_t>(column)][static_cast<size_t>(stringIndex)].fret = note.fret;
+        if (markerColumn >= 0 && marker != 0)
+            layout.columns[static_cast<size_t>(markerColumn)][static_cast<size_t>(stringIndex)].marker = marker;
 
         for (int c = column + 1; c < entry.endColumn; ++c)
         {
             ensureColumn(c);
-            auto& attacker = attacks[static_cast<size_t>(c)][static_cast<size_t>(stringIndex)];
-            auto& cell = cells[static_cast<size_t>(c)][static_cast<size_t>(stringIndex)];
-            if (attacker < 0 && cell == detail::emptyCell()) cell = detail::sustainCell();
+            auto& cell = layout.columns[static_cast<size_t>(c)][static_cast<size_t>(stringIndex)];
+            if (cell.fret < 0) cell.sustained = true;
         }
 
         maxColumn = std::max(maxColumn, entry.endColumn - 1);
     }
 
-    const int bars = maxColumn / columnsPerBar + 1;
+    layout.ok = true;
+    layout.tuning = input.tuning;
+    layout.capo = input.capo;
+    layout.bpm = bpm;
+    layout.musical = musical;
+    layout.firstBar = firstBar;
+    layout.columnsPerBar = columnsPerBar;
+    layout.bars = maxColumn / columnsPerBar + 1;
+    layout.noteCount = notes.size();
+    layout.title = input.title;
+    layout.capturedAt = input.capturedAt;
+    return layout;
+}
 
+namespace detail
+{
+inline constexpr int cellWidth = 4; // fits "24h-"
+
+inline std::string padCell(const std::string& content)
+{
+    std::string cell = content;
+    if (static_cast<int>(cell.size()) >= cellWidth) return cell.substr(0, static_cast<size_t>(cellWidth));
+    cell.append(static_cast<size_t>(cellWidth) - cell.size(), '-');
+    return cell;
+}
+
+inline std::string asciiCell(const LayoutCell& cell)
+{
+    if (cell.fret < 0) return cell.sustained ? padCell("~") : std::string(static_cast<size_t>(cellWidth), '-');
+    std::string content = std::to_string(cell.fret);
+    if (cell.marker != 0) content.push_back(cell.marker);
+    return padCell(content);
+}
+} // namespace detail
+
+// Plain-text version, still handy for pasting into notes and for the checks.
+inline std::string renderAscii(const Layout& layout)
+{
     std::string out;
-    out += "# " + input.title + "\n";
+    out += "# " + layout.title + "\n";
 
     std::string meta = "# ";
-    if (!input.capturedAt.empty()) meta += input.capturedAt + "  |  ";
-    meta += std::to_string(notes.size()) + (notes.size() == 1 ? " note" : " notes");
+    if (!layout.capturedAt.empty()) meta += layout.capturedAt + "  |  ";
+    meta += std::to_string(layout.noteCount) + (layout.noteCount == 1 ? " note" : " notes");
     char tempoText[96];
-    std::snprintf(tempoText, sizeof(tempoText), "  |  %.1f BPM  |  1/16 grid", bpm);
+    std::snprintf(tempoText, sizeof(tempoText), "  |  %.1f BPM  |  1/16 grid", layout.bpm);
     meta += tempoText;
-    if (input.capo > 0) meta += "  |  capo " + std::to_string(input.capo);
-    meta += musical ? "  |  starts at bar " + std::to_string(firstBar) : std::string("  |  relative timing");
+    if (layout.capo > 0) meta += "  |  capo " + std::to_string(layout.capo);
+    meta += layout.musical ? "  |  starts at bar " + std::to_string(layout.firstBar)
+                           : std::string("  |  relative timing");
     out += meta + "\n";
 
     std::string tuningLine = "# tuning (low to high):";
-    for (int s = 0; s < 6; ++s) tuningLine += " " + pitchName(input.tuning[static_cast<size_t>(s)]);
+    for (int s = 0; s < 6; ++s) tuningLine += " " + pitchName(layout.tuning[static_cast<size_t>(s)]);
     out += tuningLine + "\n";
     out += "# marks: h hammer-on, p pull-off, / slide up, \\ slide down, ~ sustained\n";
 
-    for (int bar = 0; bar < bars; ++bar)
+    for (int bar = 0; bar < layout.bars; ++bar)
     {
         out += "\n";
-        const int firstColumn = bar * columnsPerBar;
+        const int firstColumn = bar * layout.columnsPerBar;
         for (int row = 0; row < 6; ++row)
         {
             const int stringIndex = 5 - row;
-            std::string line = pitchName(input.tuning[static_cast<size_t>(stringIndex)]);
+            std::string line = pitchName(layout.tuning[static_cast<size_t>(stringIndex)]);
             line += " |";
-            for (int c = firstColumn; c < firstColumn + columnsPerBar; ++c)
+            for (int c = firstColumn; c < firstColumn + layout.columnsPerBar; ++c)
             {
-                if (c < static_cast<int>(cells.size()))
-                    line += cells[static_cast<size_t>(c)][static_cast<size_t>(stringIndex)];
+                if (c < static_cast<int>(layout.columns.size()))
+                    line += detail::asciiCell(layout.columns[static_cast<size_t>(c)][static_cast<size_t>(stringIndex)]);
                 else
-                    line += detail::emptyCell();
+                    line += std::string(static_cast<size_t>(detail::cellWidth), '-');
             }
             line += "|";
             out += line + "\n";
         }
     }
+    return out;
+}
 
-    result.ok = true;
-    result.text = std::move(out);
+struct Result
+{
+    bool ok = false;
+    std::string text;
+    std::string error;
+};
+
+inline Result buildTab(const Input& input)
+{
+    const Layout layout = layoutTab(input);
+    Result result;
+    result.ok = layout.ok;
+    result.error = layout.error;
+    if (layout.ok) result.text = renderAscii(layout);
     return result;
 }
 } // namespace facet_tab

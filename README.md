@@ -49,7 +49,7 @@ macOS 11 及以上（Apple 芯片与 Intel 通用）运行 `.pkg` 安装包，�
 PLAYER 页底部新增 **录制** 与 **导出 Tab** 两个按钮：
 
 - **录制**：点击开始捕捉宿主送来的 MIDI 演奏，按钮上实时显示已录事件数，再点一次停止。录制记录的是引擎真实选中的弦与品（含变调夹位置、击勾弦与滑弦的连奏模式、奏法），屏幕键盘试听不计入。
-- **导出 Tab**：把这次录制写成纯文本吉他谱（`.txt`，默认保存到 `~/Documents`，位置可自选）。每行一小节、1/16 网格，六条弦按高音在上排列；左手技法按实际演奏标注 `h` 击弦、`p` 勾弦、`/` 上滑、`\` 下滑、`~` 延音，谱头记录导出时间、速度、起始小节、变调夹与调弦。
+- **导出 Tab**：把这次录制导出成排版好的 **PDF 吉他谱**（默认保存到 `~/Documents`，位置可自选；文件对话框里仍可改存 `.txt`）。PDF 是真正的矢量谱面：A4、每行两小节、六条弦按高音在上，谱头记录导出时间、速度、1/16 网格、变调夹与调弦，每个系统左侧标注调弦、上方标注小节号；左手技法按实际演奏标注 `h` 击弦、`p` 勾弦、`/` 上滑、`\` 下滑。导出引擎不依赖任何外部字体或第三方库，跨平台生成的是标准 PDF。
 - 录制跟随宿主 tempo 与播放头对齐；宿主不提供播放位置时（例如独立运行、未开始播放）自动退化为相对时间，谱头会注明。
 
 ### 自定义键位（Keyswitch Map）
@@ -159,7 +159,7 @@ The UI is organized into **PLAYER** and **SETTINGS**, with a gear button on the 
 Two buttons below the Player view turn a performance into tablature:
 
 - **Record** captures the MIDI your host sends (screen-keyboard auditions are not recorded) and shows the running event count on the button. Each event stores the string and fret the engine actually chose, along with capo position, articulation, and legato mode.
-- **Export Tab** writes the take to a plain-text tablature file (`.txt`, suggested under `~/Documents`). One bar per line on a 1/16 grid, strings high to low, with `h` hammer-on, `p` pull-off, `/` slide up, `\` slide down, and `~` sustain marks; the header records date, tempo, first bar, capo, and tuning.
+- **Export Tab** writes the take as an engraved **PDF tablature** (suggested under `~/Documents`; plain `.txt` is still available from the save dialog). The PDF is real vector sheet music: A4, two bars per system, strings high to low, with a header recording date, tempo, 1/16 grid, capo and tuning, tunings down the left of every system and bar numbers above it, plus `h` hammer-on, `p` pull-off, `/` slide up and `\` slide down technique marks. The engraver is self-contained: no external fonts, no extra libraries, standard PDF on every platform.
 - Recording follows the host tempo and playhead; when the host provides no transport position (standalone, stopped transport) the export falls back to relative timing and says so in the header.
 
 ### MIDI Guitar & MPE

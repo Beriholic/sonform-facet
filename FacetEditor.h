@@ -5,6 +5,7 @@
 #include "FacetL10n.h"
 #include "FacetRecorder.h"
 #include "FacetTab.h"
+#include "FacetPdf.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <algorithm>
 #include <array>
@@ -3324,8 +3325,8 @@ private:
         panicButton.setButtonText(tr(language, {"PANIC", "一键消音"}));
         recordButton.setTooltip(tr(language, {"Capture what you play. Stop recording, then export it as guitar tab.",
                                               "录下你弹的内容。停止录制后即可导出吉他 tab。"}));
-        exportTabButton.setTooltip(tr(language, {"Write the recorded take to a tablature text file.",
-                                                 "把刚录下的乐句写成 tab 谱文本文件。"}));
+        exportTabButton.setTooltip(tr(language, {"Export the recorded take as an engraved PDF tablature (plain text is still available).",
+                                                 "把刚录下的乐句导出成排好版的 PDF 吉他谱（也可以存成纯文本）。"}));
         updateRecordingUi();
         keyFit.setButtonText(tr(language, {"Fit", "适配"}));
 
@@ -3383,26 +3384,38 @@ private:
         input.bpm = take.bpm > 1.0 ? take.bpm : 120.0;
         input.capturedAt = juce::Time::getCurrentTime().formatted("%Y-%m-%d %H:%M").toStdString();
 
-        const auto result = facet_tab::buildTab(input);
-        if (!result.ok)
+        const auto layout = facet_tab::layoutTab(input);
+        if (!layout.ok)
         {
             juce::NativeMessageBox::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
-                tr(language, {"Facet", "Facet"}), juce::String(result.error));
+                tr(language, {"Facet", "Facet"}), juce::String(layout.error));
             return;
         }
 
         const auto suggested = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
-            .getChildFile("Facet Tab " + juce::Time::getCurrentTime().formatted("%Y%m%d-%H%M%S") + ".txt");
+            .getChildFile("Facet Tab " + juce::Time::getCurrentTime().formatted("%Y%m%d-%H%M%S") + ".pdf");
         tabChooser = std::make_unique<juce::FileChooser>(tr(language, {"Save guitar tab", "保存吉他谱"}),
-                                                         suggested, "*.txt");
+                                                         suggested, "*.pdf;*.txt");
         tabChooser->launchAsync(juce::FileBrowserComponent::saveMode
                                     | juce::FileBrowserComponent::canSelectFiles
                                     | juce::FileBrowserComponent::warnAboutOverwriting,
-            [this, text = result.text](const juce::FileChooser& chooser)
+            [this, layout](const juce::FileChooser& chooser)
             {
-                const auto file = chooser.getResult();
+                auto file = chooser.getResult();
                 if (file == juce::File()) return;
-                if (!file.replaceWithText(juce::String::fromUTF8(text.c_str())))
+                bool written = false;
+                if (file.hasFileExtension("txt"))
+                {
+                    written = file.replaceWithText(juce::String::fromUTF8(facet_tab::renderAscii(layout).c_str()));
+                }
+                else
+                {
+                    if (!file.hasFileExtension("pdf"))
+                        file = file.withFileExtension(".pdf");
+                    const auto pdf = facet_pdf::render(layout);
+                    written = !pdf.empty() && file.replaceWithData(pdf.data(), pdf.size());
+                }
+                if (!written)
                     juce::NativeMessageBox::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
                         tr(language, {"Facet", "Facet"}),
                         tr(language, {"Could not write the tab file.", "无法写入 tab 文件。"}));

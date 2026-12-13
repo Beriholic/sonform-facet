@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Facet VERSION 0.5.0 LANGUAGES C CXX)
+project(Facet VERSION 0.5.1 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 
 # macOS: default to a deployment target that still supports Intel Macs. Pass
@@ -34,7 +34,7 @@ if(FACET_PLUGIN)
         IS_SYNTH TRUE NEEDS_MIDI_INPUT TRUE COPY_PLUGIN_AFTER_BUILD FALSE
         HARDENED_RUNTIME_ENABLED TRUE)
     target_sources(Facet PRIVATE Plugin.cpp FacetEditor.h FacetL10n.h FretboardState.h FacetMpe.h FacetKeyswitchMap.h
-                                  FacetRecorder.h FacetTab.h)
+                                  FacetRecorder.h FacetTab.h FacetPdf.h)
     # Keep the existing standalone device and instrument settings file.
     target_compile_definitions(Facet_Standalone PRIVATE JUCE_STANDALONE_SETTINGS_NAME="SONFORM Telecaster FACGCE")
     target_compile_definitions(Facet PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
